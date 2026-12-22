@@ -1,19 +1,156 @@
+import hashlib
+import logging
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
-from .config import database_url
-from .db import make_engine
+from .agent import Agent
+from .config import database_url, load_env
+from .db import Conversation, DbWriteStore, make_engine
+from .tms import TmsClient, TmsError, TmsRejected
+
+load_env()
+logging.getLogger("httpx").setLevel(logging.WARNING)  # request URLs contain pincodes
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.engine = make_engine(database_url())
+    app.state.agent = Agent(app.state.engine)
+    app.state.clients = {}  # tenant hash -> client; keys live in memory only
     yield
+    for client in app.state.clients.values():
+        await client.close()
     app.state.engine.dispose()
 
+
 app = FastAPI(title="Dellivery NDR Rescue", lifespan=lifespan)
+
+
+def tms_url():
+    return os.getenv("TMS_BASE_URL", "https://d2fx6o52qv8n2b.cloudfront.net")
+
+
+def client_for(api_key):
+    tenant = hashlib.sha256(api_key.encode()).hexdigest()
+    if tenant not in app.state.clients:
+        app.state.clients[tenant] = TmsClient(tms_url(), api_key, DbWriteStore(app.state.engine, tenant))
+    return tenant, app.state.clients[tenant]
+
+
+def server_key():
+    key = os.getenv("TMS_API_KEY")
+    if not key:
+        raise HTTPException(503, "TMS_API_KEY is not set on the server")
+    return key
+
+
+async def open_conversation(api_key, awb, language=None, test_order=False):
+    tenant, client = client_for(api_key)
+    try:
+        started = await app.state.agent.start(client, tenant, awb, language, test_order)
+    except TmsRejected as e:
+        raise HTTPException(404 if e.status == 404 else 502, "The TMS refused the request")
+    except TmsError:
+        raise HTTPException(503, "The TMS is not answering, try again")
+    if not started:
+        raise HTTPException(404, "No NDR found for this AWB")
+    cid, messages = started
+    return {"conversation_id": cid, "messages": [{"text": m} for m in messages]}
+
+
+async def deliver(cid, message, api_key=None):
+    with Session(app.state.engine) as s:
+        conv = s.get(Conversation, cid)
+    if not conv:
+        raise HTTPException(404, "Unknown conversation")
+    if api_key:  # web chat may only reach conversations of the server key
+        tenant, client = client_for(api_key)
+        if tenant != conv.tenant:
+            raise HTTPException(404, "Unknown conversation")
+    else:
+        client = app.state.clients.get(conv.tenant)
+        if not client:
+            raise HTTPException(410, "Server restarted, start the conversation again")
+    replies = await app.state.agent.handle(client, cid, message)
+    return {"messages": [{"text": m} for m in replies]}
+
+
+class EvalStart(BaseModel):
+    awb: str
+    tms_api_key: str
+
+
+class Text(BaseModel):
+    text: str
+
+
+class ChatStart(BaseModel):
+    reason_code: str = "CUSTOMER_NOT_REACHABLE"
+    language: str = "en"
+
+
+def eval_enabled():
+    if os.getenv("EVAL_HOOKS_ENABLED", "").lower() != "true":
+        raise HTTPException(404)
+
+
+@app.post("/api/eval/conversations")
+async def eval_start(body: EvalStart):
+    eval_enabled()
+    return await open_conversation(body.tms_api_key, body.awb)
+
+
+@app.post("/api/eval/conversations/{cid}/messages")
+async def eval_message(cid: str, body: Text):
+    eval_enabled()
+    return await deliver(cid, body.text)
+
+
+@app.post("/api/chat")
+async def chat_start(body: ChatStart):
+    """Demo chat: creates a fresh sandbox NDR, then starts its conversation."""
+    key = server_key()
+    async with httpx.AsyncClient(base_url=tms_url(), timeout=15, headers={"Authorization": f"Bearer {key}"}) as http:
+        for _ in range(4):
+            r = await http.post("/v1/sandbox/ndr", json={"reason_code": body.reason_code, "language": body.language, "customer_name": "Demo Customer"})
+            if r.status_code < 500:
+                break
+    if r.status_code >= 300:
+        raise HTTPException(502, "Could not create a test order in the sandbox")
+    data = r.json()
+    awb = data.get("awb") or data.get("data", {}).get("awb")
+    return await open_conversation(key, awb, body.language, test_order=True)
+
+
+@app.post("/api/chat/{cid}/messages")
+async def chat_message(cid: str, body: Text):
+    return await deliver(cid, body.text, server_key())
+
+
+@app.get("/api/chat/{cid}")
+async def chat_view(cid: str):
+    """Timeline plus what the TMS itself now says, for the demo chat."""
+    tenant, client = client_for(server_key())
+    view = app.state.agent.view(cid)
+    with Session(app.state.engine) as s:
+        conv = s.get(Conversation, cid)
+    if not view or conv.tenant != tenant:
+        raise HTTPException(404, "Unknown conversation")
+    try:
+        sh = await client.shipment(view["awb"])
+        view["tms"] = {k: sh.get(k) for k in ("status", "payment_mode", "next_attempt", "opted_out")}
+    except TmsError:
+        view["tms"] = None
+    return view
+
 
 @app.get("/health")
 def health():
@@ -21,6 +158,7 @@ def health():
         c.execute(text("select 1"))
     return {"status": "ok", "database": "ok"}
 
-@app.get("/", response_class=HTMLResponse)
-def home():
-    return "<h1>Dellivery NDR Rescue</h1><p>Foundation is live. <a href='/health'>Health</a></p>"
+
+static = Path(__file__).resolve().parents[1] / "static"
+if static.is_dir():
+    app.mount("/", StaticFiles(directory=static, html=True), name="web")

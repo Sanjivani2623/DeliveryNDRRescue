@@ -1,0 +1,87 @@
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import "./style.css";
+
+const REASONS = { CUSTOMER_NOT_REACHABLE: "Customer not reachable", ADDRESS_ISSUE: "Address issue",
+  CUSTOMER_REFUSED: "Order refused", COD_NOT_READY: "Cash not ready", FUTURE_DELIVERY_REQUESTED: "Asked for later delivery" };
+
+async function api(path, body) {
+  const r = await fetch(path, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || "Something went wrong. Try again.");
+  return data;
+}
+
+function App() {
+  const [reason, setReason] = useState("CUSTOMER_NOT_REACHABLE");
+  const [language, setLanguage] = useState("en");
+  const [cid, setCid] = useState(null);
+  const [chat, setChat] = useState([]);
+  const [view, setView] = useState(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const agent = (messages) => messages.map((m) => ({ who: "agent", text: m.text }));
+
+  async function run(work) {
+    setBusy(true); setError("");
+    try { await work(); } catch (e) { setError(e.message); }
+    setBusy(false);
+  }
+  const start = () => run(async () => {
+    const d = await api("/api/chat", { reason_code: reason, language });
+    setCid(d.conversation_id); setChat(agent(d.messages));
+    setView(await api(`/api/chat/${d.conversation_id}`));
+  });
+  const send = (e) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text || busy) return;
+    run(async () => {
+      const d = await api(`/api/chat/${cid}/messages`, { text });
+      setDraft(""); setChat((c) => [...c, { who: "customer", text }, ...agent(d.messages)]);
+      setView(await api(`/api/chat/${cid}`));
+    });
+  };
+
+  return (
+    <main>
+      <header>
+        <h1>Dellivery delivery chat</h1>
+        <select aria-label="Why delivery failed" value={reason} onChange={(e) => setReason(e.target.value)}>
+          {Object.entries(REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <select aria-label="Language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+          <option value="en">English</option><option value="hinglish">Hinglish</option>
+        </select>
+        <button onClick={start} disabled={busy}>Start test order</button>
+      </header>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="columns">
+        <section className="chat">
+          <ol aria-live="polite">
+            {!chat.length && <li className="empty">Pick why the delivery failed, then start a test order.</li>}
+            {chat.map((m, i) => <li key={i} className={m.who}>{m.text}</li>)}
+          </ol>
+          <form onSubmit={send}>
+            <input aria-label="Your reply" value={draft} onChange={(e) => setDraft(e.target.value)} disabled={!cid} placeholder="Type as the customer" />
+            <button disabled={!cid || busy}>{busy ? "Sending" : "Send"}</button>
+          </form>
+        </section>
+        {view && (
+          <aside>
+            <h2>{view.awb}</h2>
+            <dl>{Object.entries(view.tms || { TMS: "not answering" }).map(([k, v]) => (
+              <div key={k}><dt>{k.replaceAll("_", " ")}</dt><dd>{v && typeof v === "object" ? Object.values(v).join(", ") : String(v ?? "none")}</dd></div>))}</dl>
+            <h2>Timeline</h2>
+            <ul>{view.timeline.map((t, i) => (
+              <li key={i}><time>{new Date(t.at).toLocaleTimeString()}</time> {t.kind.replaceAll("_", " ")}
+                <small> {Object.values(t.detail).join(", ")}</small></li>))}</ul>
+          </aside>
+        )}
+      </div>
+    </main>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<App />);

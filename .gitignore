@@ -11,3 +11,5 @@ PLAN.md
 
 *.db
 .pytest_cache/
+**/node_modules
+backend/static

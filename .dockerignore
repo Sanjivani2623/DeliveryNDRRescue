@@ -4,3 +4,5 @@
 **/__pycache__
 **/*.db
 .git
+**/node_modules
+backend/static
