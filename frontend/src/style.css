@@ -14,3 +14,10 @@ ol li { padding:8px 12px; border-radius:10px; max-width:85%; white-space:pre-wra
 form { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; } input { flex:1; min-width:0; }
 dl div { display:flex; justify-content:space-between; gap:8px; } dd { margin:0; font-weight:600; }
 aside ul { padding-left:18px; } time { color:#55617a; } .error { color:#a11; }
+
+main.wide { max-width:1400px; }
+.filters, .pager { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0; }
+.filters input[type=checkbox] { flex:none; }
+.scroll { overflow-x:auto; background:var(--card); } table { border-collapse:collapse; width:100%; font-size:.9rem; }
+th, td { text-align:left; padding:6px 10px; border-bottom:1px solid #dde2ec; white-space:nowrap; } tr.selected { background:#dfe7f7; }
+button.link { background:none; border:0; padding:0; color:var(--accent); text-decoration:underline; cursor:pointer; }

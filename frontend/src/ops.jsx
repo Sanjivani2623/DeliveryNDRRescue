@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import List from "./list.jsx";
 
 export async function opsApi(path, body) {
   const headers = { Authorization: `Bearer ${sessionStorage.getItem("ops") || ""}` };
@@ -35,6 +36,7 @@ function Login({ done }) {
 
 export default function Ops() {
   const [in_, setIn] = useState(!!sessionStorage.getItem("ops"));
+  const [cid, setCid] = useState(null);
   useEffect(() => { if (in_) opsApi("/me").catch(() => {}); }, [in_]);
   if (!in_) return <Login done={() => setIn(true)} />;
   return (
@@ -44,6 +46,7 @@ export default function Ops() {
         <a href="#">Customer chat</a>
         <button onClick={() => { sessionStorage.removeItem("ops"); setIn(false); }}>Log out</button>
       </header>
+      <List open={setCid} selected={cid} />
     </main>
   );
 }

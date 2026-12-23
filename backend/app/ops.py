@@ -4,9 +4,15 @@ import hashlib
 import hmac
 import os
 import time
+from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel
+from sqlalchemy import and_, func, select
+from sqlalchemy.orm import Session
+
+from .agent import Context
+from .db import Conversation, Message, Shipment
 
 TOKEN_SECONDS = 12 * 3600
 
@@ -49,3 +55,52 @@ async def login(body: Login):
 @router.get("/me")
 def me():
     return {"ok": True}
+
+
+def tenant():
+    """The console shows the server key's orders only, not other eval tenants."""
+    key = os.getenv("TMS_API_KEY")
+    if not key:
+        raise HTTPException(503, "TMS_API_KEY is not set on the server")
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+@router.get("/conversations")
+def conversations(request: Request, q: str = "", state: str = "", reason: str = "", language: str = "",
+                  brand: str = "", takeover: bool = False, page: int = Query(1, ge=1),
+                  per_page: int = Query(50, ge=1, le=100)):
+    """Database only: no TMS call, per row or otherwise."""
+    mine = tenant()
+    where = [Conversation.tenant == mine]
+    if q:
+        where.append(Conversation.awb.contains(q.strip().upper(), autoescape=True))
+    for column, value in ((Conversation.state, state), (Conversation.language, language),
+                          (Shipment.reason_code, reason), (Shipment.brand, brand)):
+        if value:
+            where.append(column == value)
+    if takeover:
+        where.append(Conversation.human_takeover.is_(True))
+    on = and_(Shipment.tenant == Conversation.tenant, Shipment.awb == Conversation.awb)
+    last = (select(Message.conversation_id, func.max(Message.at).label("at"))
+            .group_by(Message.conversation_id).subquery())
+    activity = func.coalesce(last.c.at, Conversation.created_at)
+    with Session(request.app.state.engine) as s:
+        total = s.scalar(select(func.count()).select_from(Conversation).join(Shipment, on).where(*where))
+        rows = s.execute(select(Conversation, Shipment, activity).join(Shipment, on)
+                         .outerjoin(last, last.c.conversation_id == Conversation.id).where(*where)
+                         .order_by(activity.desc(), Conversation.id)
+                         .offset((page - 1) * per_page).limit(per_page)).all()
+        ids = [c.id for c, _, _ in rows]
+        demo = {x.conversation_id for x in s.scalars(select(Context).where(Context.conversation_id.in_(ids)))
+                if x.data.get("test_order")}
+        brands = s.scalars(select(Shipment.brand).where(Shipment.tenant == mine).distinct().order_by(Shipment.brand)).all()
+    return {"total": total, "page": page, "per_page": per_page, "brands": brands, "rows": [{
+        "id": c.id, "awb": c.awb, "brand": sh.brand, "reason": sh.reason_code, "language": c.language,
+        "state": c.state, "takeover": c.human_takeover, "demo": c.id in demo, "last_at": stamp(at)} for c, sh, at in rows]}
+
+
+def stamp(at):
+    """Times are stored in UTC; SQLite drops the zone, so put it back."""
+    if isinstance(at, str):
+        at = datetime.fromisoformat(at)
+    return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).isoformat()
