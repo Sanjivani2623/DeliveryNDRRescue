@@ -81,3 +81,48 @@ def test_lost_response_is_one_write_and_unknown_is_never_success(tmp_path):
 def test_mask_hides_pii():
     out = nlu.mask("I am Asha, call 98765 43210, pin 411021, Pune", ["Asha Rao", "Pune"])
     assert not any(x in out for x in ("Asha", "98765", "411021", "Pune"))
+
+
+def test_poll_sends_one_first_message_per_ndr(tmp_path):
+    from types import SimpleNamespace
+
+    from app import worker
+
+    async def go():
+        engine = make_engine(f"sqlite:///{tmp_path}/w.db")
+        client = TmsClient("http://tms", "k", DbWriteStore(engine, "t"),
+                           transport=httpx.MockTransport(FakeTms("COD_NOT_READY")))
+        app = SimpleNamespace(state=SimpleNamespace(engine=engine, agent=Agent(engine)))
+        ndr = await client.ndr_for_awb("A1")
+        return [await worker.start_once(app, client, "t", "A1", {**ndr, "status": "open"}) for _ in range(2)]
+    assert asyncio.run(go()) == [True, False]
+
+
+def test_one_reminder_then_handoff(tmp_path):
+    async def go():
+        engine = make_engine(f"sqlite:///{tmp_path}/r.db")
+        client = TmsClient("http://tms", "k", DbWriteStore(engine, "t"),
+                           transport=httpx.MockTransport(FakeTms("COD_NOT_READY")))
+        agent = Agent(engine)
+        cid, _ = await agent.start(client, "t", "A1")
+        early = agent.follow_up(cid)
+        first, second = agent.follow_up(cid, force=True), agent.follow_up(cid, force=True)
+        return early, len(first), second, agent.view(cid)["state"]
+    assert asyncio.run(go()) == ([], 1, [], "handoff")
+
+
+def test_webhook_needs_token_and_starts_conversation(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app import main, worker
+    seen = []
+
+    async def fake_start(app, client, tenant, awb, ndr=None):
+        seen.append(awb)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/h.db")
+    monkeypatch.setenv("TMS_API_KEY", "test-key")
+    monkeypatch.setattr(worker, "start_once", fake_start)
+    with TestClient(main.app) as c:
+        assert c.post("/api/webhooks/tms/wrong", json={"awb": "A1"}).status_code == 404
+        assert c.post(f"/api/webhooks/tms/{worker.webhook_token()}", json={"data": {"awb": "A1"}}).status_code == 200
+    assert seen == ["A1"]

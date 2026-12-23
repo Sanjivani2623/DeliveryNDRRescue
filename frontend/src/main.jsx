@@ -44,6 +44,12 @@ function App() {
     });
   };
 
+  const noReply = () => run(async () => {
+    const d = await api(`/api/chat/${cid}/no-reply`, {});
+    setChat((c) => [...c, ...agent(d.messages)]);
+    setView(await api(`/api/chat/${cid}`));
+  });
+
   return (
     <main>
       <header>
@@ -52,7 +58,7 @@ function App() {
           {Object.entries(REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <select aria-label="Language" value={language} onChange={(e) => setLanguage(e.target.value)}>
-          <option value="en">English</option><option value="hinglish">Hinglish</option>
+          <option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी</option><option value="ta">தமிழ்</option>
         </select>
         <button onClick={start} disabled={busy}>Start test order</button>
       </header>
@@ -66,6 +72,7 @@ function App() {
           <form onSubmit={send}>
             <input aria-label="Your reply" value={draft} onChange={(e) => setDraft(e.target.value)} disabled={!cid} placeholder="Type as the customer" />
             <button disabled={!cid || busy}>{busy ? "Sending" : "Send"}</button>
+            <button type="button" onClick={noReply} disabled={!cid || busy}>Simulate no reply</button>
           </form>
         </section>
         {view && (

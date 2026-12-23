@@ -5,7 +5,7 @@ States: open -> confirm -> done | closed | handoff | opted_out
 import asyncio
 import hashlib
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import JSON, String, select
@@ -13,7 +13,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from . import nlu
 from .db import Base, Conversation, Event, Message, OptOut, Shipment
-from .templates import SLOT_HI, say
+from .templates import day_name, say, slot_name
 from .tms import TmsError, TmsUnknownResult, WriteConflict
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -52,9 +52,9 @@ class Agent:
         with Session(self.engine) as s, s.begin():
             s.add(Event(tenant=tenant, awb=awb, kind=kind, detail=detail))
 
-    async def start(self, client, tenant, awb, language=None, test_order=False):
+    async def start(self, client, tenant, awb, language=None, test_order=False, ndr=None):
         """Returns (conversation_id, messages), or None if the TMS has no NDR for this AWB."""
-        ndr = await client.ndr_for_awb(awb)
+        ndr = ndr or await client.ndr_for_awb(awb)
         if not ndr:
             return None
         shipment = await client.shipment(awb)
@@ -62,7 +62,7 @@ class Agent:
         address = ndr.get("address") or {}
         reason = ndr["reason_code"] if ndr["reason_code"] in REASONS else "CUSTOMER_NOT_REACHABLE"
         lang = language or customer.get("preferred_language")
-        lang = "hinglish" if lang in ("hinglish", "hi") else "en"
+        lang = lang if lang in ("hinglish", "hi", "ta") else "en"
         phone = hashlib.sha256(str(customer.get("phone")).encode()).hexdigest()
         cid = str(uuid.uuid4())
         with Session(self.engine) as s, s.begin():
@@ -73,7 +73,7 @@ class Agent:
             s.merge(Shipment(tenant=tenant, awb=awb, ndr_id=ndr["ndr_id"], brand=ndr["brand"],
                              reason_code=reason, data={"cod_amount": ndr.get("cod_amount")}))
             s.add(Context(conversation_id=cid, data={
-                "ndr_id": ndr["ndr_id"], "reason": reason, "phone": phone, "city": address.get("city"),
+                "ndr_id": ndr["ndr_id"], "reason": reason, "phone": phone, "test_order": test_order, "city": address.get("city"),
                 "private": [customer.get("name"), address.get("line1"), address.get("city")]}))
         self.record(tenant, awb, "conversation_started", reason=reason, opted_out=bool(opted))
         if opted:
@@ -100,9 +100,11 @@ class Agent:
             return replies
 
     async def _turn(self, client, conv, ctx, text):
-        if nlu.HINGLISH.search(text):
+        if nlu.script_language(text):
+            conv.language = nlu.script_language(text)
+        elif nlu.HINGLISH.search(text):
             conv.language = "hinglish"
-        elif len(text.split()) > 3:
+        elif len(text.split()) > 3 and not nlu.ADDRESS.search(text):
             conv.language = "en"
         lang = conv.language
         if nlu.STOP.search(text):
@@ -125,7 +127,7 @@ class Agent:
         if not (collecting or has_address or bare):
             llm = await nlu.gemini_intent(nlu.mask(text, ctx["private"]), f"reason {ctx['reason']}, awaiting confirmation: {bool(pending)}", today)
             if llm:
-                if llm["intent"] != "unclear" and intent not in ("abuse", "discount"):
+                if llm["intent"] != "unclear" and intent not in ("abuse", "discount", "prepaid"):
                     intent = llm["intent"]
                 if offset is None:
                     offset = llm.get("day_offset")
@@ -135,6 +137,8 @@ class Agent:
 
         if intent == "discount" and not has_address:
             return [say("no_promise", lang)]
+        if intent == "off_topic" and slot is None and not has_address:  # "who won today's match?"
+            return [say("redirect", lang)]
         if intent == "abuse" and not when:
             conv.state = "closed"
             ctx.pop("pending", None)
@@ -212,7 +216,7 @@ class Agent:
         day = now_ist().date() + timedelta(days=offset) if offset is not None else None
         day = day or (date.fromisoformat(draft["date"]) if draft.get("date") else None)
         slot = slot or draft.get("slot")
-        last = f"{last_day():%a %d %b}"
+        last = day_name(last_day(), lang)
         ctx.pop("pending", None)
         ctx.pop("address", None)
         conv.state = "open"
@@ -228,8 +232,8 @@ class Agent:
 
     def _describe(self, pending, lang):
         if pending["action"] == "reattempt":
-            slot = SLOT_HI[pending["slot"]] if lang == "hinglish" else pending["slot"]
-            return {"date": f"{date.fromisoformat(pending['date']):%a %d %b}", "slot": slot}
+            slot = slot_name(pending["slot"], lang)
+            return {"date": day_name(date.fromisoformat(pending['date']), lang), "slot": slot}
         if pending["action"] == "address":
             parts = [pending["line1"], pending.get("landmark"), pending["pincode"]]
             return {"address": ", ".join(p for p in parts if p)}
@@ -246,7 +250,7 @@ class Agent:
         if action == "reattempt" and not valid_slot(date.fromisoformat(p["date"]), p["slot"]):
             ctx.pop("pending")
             ctx["draft"], conv.state = {}, "open"
-            return [say("bad_day", lang, last=f"{last_day():%a %d %b}")]
+            return [say("bad_day", lang, last=day_name(last_day(), lang))]
         try:
             if action == "reattempt":
                 if not await client.store.get((awb, ndr, action)) and (await client.shipment(awb)).get("next_attempt"):
@@ -289,6 +293,33 @@ class Agent:
         except (TmsError, WriteConflict):
             self.record(conv.tenant, conv.awb, "opt_out_needs_ops")
         return [say("opted_out", conv.language)]
+
+    def follow_up(self, cid, force=False, remind_after=120, handoff_after=120):
+        """One reminder for silence, then hand to ops. Returns the messages sent."""
+        with Session(self.engine) as s, s.begin():
+            conv, row = s.get(Conversation, cid), s.get(Context, cid)
+            if not conv or conv.state not in ("open", "confirm") or conv.human_takeover:
+                return []
+            ctx = dict(row.data)
+            last = s.scalars(select(Message).where(Message.conversation_id == cid).order_by(Message.id.desc()).limit(1)).first()
+            if not last or last.sender != "agent":
+                return []
+            if not ctx.get("test_order") and s.get(OptOut, (conv.tenant, ctx["phone"])):
+                return []
+            at = last.at if last.at.tzinfo else last.at.replace(tzinfo=timezone.utc)
+            wait = handoff_after if ctx.get("reminded") else remind_after
+            if not force and datetime.now(timezone.utc) - at < timedelta(minutes=wait):
+                return []
+            if ctx.get("reminded"):
+                conv.state, text, kind = "handoff", None, "handoff"
+            else:
+                text = f"{say('reminder', conv.language, awb=conv.awb)} {say('stop_hint', conv.language)}"
+                s.add(Message(conversation_id=cid, sender="agent", text=text))
+                row.data = {**ctx, "reminded": True}
+                kind = "reminder_sent"
+            tenant, awb = conv.tenant, conv.awb
+        self.record(tenant, awb, kind, **({"why": "no reply"} if kind == "handoff" else {}))
+        return [text] if text else []
 
     def view(self, cid):
         with Session(self.engine) as s:

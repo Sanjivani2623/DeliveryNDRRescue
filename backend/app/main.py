@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import logging
 import os
@@ -5,12 +6,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from . import worker
 from .agent import Agent
 from .config import database_url, load_env
 from .db import Conversation, DbWriteStore, make_engine
@@ -25,7 +27,14 @@ async def lifespan(app: FastAPI):
     app.state.engine = make_engine(database_url())
     app.state.agent = Agent(app.state.engine)
     app.state.clients = {}  # tenant hash -> client; keys live in memory only
+    task, key = None, os.getenv("TMS_API_KEY")
+    every = int(os.getenv("POLL_SECONDS", "300"))
+    if key and every > 0:
+        tenant, client = client_for(key)
+        task = asyncio.create_task(worker.run(app, client, tenant, every))
     yield
+    if task:
+        task.cancel()
     for client in app.state.clients.values():
         await client.close()
     app.state.engine.dispose()
@@ -50,6 +59,18 @@ def server_key():
     if not key:
         raise HTTPException(503, "TMS_API_KEY is not set on the server")
     return key
+
+
+@app.post("/api/webhooks/tms/{token}")
+async def tms_webhook(token: str, body: dict, later: BackgroundTasks):
+    if token != worker.webhook_token() or not os.getenv("TMS_API_KEY"):
+        raise HTTPException(404)
+    data = body.get("data") if isinstance(body.get("data"), dict) else body
+    awb = data.get("awb")
+    if awb:  # details are re-read from the TMS, so the payload is only a hint
+        tenant, client = client_for(os.environ["TMS_API_KEY"])
+        later.add_task(worker.start_once, app, client, tenant, str(awb))
+    return {"received": True}
 
 
 async def open_conversation(api_key, awb, language=None, test_order=False):
@@ -133,6 +154,17 @@ async def chat_start(body: ChatStart):
 @app.post("/api/chat/{cid}/messages")
 async def chat_message(cid: str, body: Text):
     return await deliver(cid, body.text, server_key())
+
+
+@app.post("/api/chat/{cid}/no-reply")
+async def chat_no_reply(cid: str):
+    """Demo control: act as if the reminder timer has run out."""
+    tenant, _ = client_for(server_key())
+    with Session(app.state.engine) as s:
+        conv = s.get(Conversation, cid)
+    if not conv or conv.tenant != tenant:
+        raise HTTPException(404, "Unknown conversation")
+    return {"messages": [{"text": t} for t in app.state.agent.follow_up(cid, force=True)]}
 
 
 @app.get("/api/chat/{cid}")

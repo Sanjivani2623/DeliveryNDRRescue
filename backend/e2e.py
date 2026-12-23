@@ -8,7 +8,14 @@ import os
 
 load_env()
 base = sys.argv[1]
-key = os.environ["TMS_API_KEY"]
+made = {}
+for _ in range(5):
+    r = httpx.post(os.environ["TMS_BASE_URL"] + "/v1/sandbox/tenants", json={"name": "e2e"}, timeout=60)
+    if r.status_code < 500:
+        made = r.json()
+        break
+key = made.get("api_key") or made.get("key") or made.get("data", {}).get("api_key")
+assert key, f"no tenant key, got fields {list(made)} status {r.status_code}"
 tms = httpx.Client(base_url=os.environ["TMS_BASE_URL"], headers={"Authorization": f"Bearer {key}"}, timeout=30)
 app = httpx.Client(base_url=base, timeout=120)
 
@@ -28,6 +35,8 @@ CASES = [
     ("ADDRESS_ISSUE", "hinglish", ["Address galat hai. Flat 302, Shanti Apartments, Sector 21, SBI ATM ke paas, pincode 41102", "Sorry, 411021 hai", "Haan sahi hai"]),
     ("COD_NOT_READY", "en", ["I did not have cash. Can I pay online instead?", "Yes, correct"]),
     ("CUSTOMER_REFUSED", "en", ["I never ordered this. Cancel it.", "Yes, correct"]),
+    ("CUSTOMER_NOT_REACHABLE", "hi", ["हाँ चाहिए, कल शाम में आ जाइए।", "हाँ, सही है"]),
+    ("COD_NOT_READY", "ta", ["பணம் இல்லை. ஆன்லைனில் செலுத்தலாமா?", "ஆம், சரி"]),
     ("CUSTOMER_NOT_REACHABLE", "en", ["STOP", "hello"]),
 ]
 for reason, language, turns in CASES:
