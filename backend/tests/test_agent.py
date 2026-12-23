@@ -1,5 +1,6 @@
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -126,3 +127,53 @@ def test_webhook_needs_token_and_starts_conversation(monkeypatch, tmp_path):
         assert c.post("/api/webhooks/tms/wrong", json={"awb": "A1"}).status_code == 404
         assert c.post(f"/api/webhooks/tms/{worker.webhook_token()}", json={"data": {"awb": "A1"}}).status_code == 200
     assert seen == ["A1"]
+
+def test_poll_lists_again_so_new_orders_skip_the_backlog(tmp_path, monkeypatch):
+    from app import worker
+
+    old = {"ndr_id": "N1", "awb": "A1", "attempted_at": "2026-12-17", "status": "open"}
+    older = {**old, "ndr_id": "N2", "awb": "A2", "attempted_at": "2026-12-16"}
+    new = {**old, "ndr_id": "N3", "awb": "A3", "attempted_at": "2026-12-23"}
+    feed, started, now = [old, older], [], [0]
+    app = SimpleNamespace(state=SimpleNamespace(engine=make_engine(f"sqlite:///{tmp_path}/t.db")))
+
+    class Feed:
+        async def iter_ndr(self, status):
+            for n in list(feed):
+                yield n
+
+    async def fake_start(app_, client, tenant, awb, ndr):
+        started.append(awb)
+        now[0] += 700  # one start uses up the whole budget
+        feed.remove(ndr)
+
+    monkeypatch.setattr(worker, "start_once", fake_start)
+
+    def cycle():
+        return asyncio.run(worker.poll(app, Feed(), "t", clock=lambda: now[0]))
+
+    assert cycle() is True
+    feed.append(new)
+    assert cycle() is True and cycle() is False
+    assert started == ["A1", "A3", "A2"]
+
+
+def test_keep_awake_pings_health_and_survives_errors():
+    from app import worker
+
+    seen, waits = [], []
+
+    def handler(request):
+        seen.append(str(request.url))
+        if len(seen) == 1:
+            raise httpx.ConnectError("down")
+        return httpx.Response(200)
+
+    async def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) > 2:
+            raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(worker.keep_awake("http://app", transport=httpx.MockTransport(handler), sleep=sleep))
+    assert seen == ["http://app/health"] * 2 and waits[0] == 600

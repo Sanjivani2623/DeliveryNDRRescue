@@ -3,7 +3,9 @@ import asyncio
 import hashlib
 import logging
 import os
+import time
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,17 +37,36 @@ async def start_once(app, client, tenant, awb, ndr=None):
     return True
 
 
-async def poll(app, client, tenant):
+async def poll(app, client, tenant, budget=600, clock=time.monotonic):
+    """Starts unseen NDRs, newest first. Returns True if it stopped early to list again.
+
+    A large backlog takes over an hour at the TMS rate limit, so new NDRs must not wait behind it.
+    """
     items = [n async for n in client.iter_ndr("open")]
     with Session(app.state.engine) as s:
         seen = set(s.execute(select(Shipment.awb, Shipment.ndr_id).where(Shipment.tenant == tenant)).all())
     fresh = [n for n in items if (n["awb"], n["ndr_id"]) not in seen]
     fresh.sort(key=lambda n: str(n.get("attempted_at")), reverse=True)  # newest first
+    began = clock()
     for n in fresh:
+        if clock() - began >= budget:
+            return True
         try:
             await start_once(app, client, tenant, n["awb"], n)
         except TmsError as e:
             log.warning("Could not start a conversation: %s", type(e).__name__)
+    return False
+
+
+async def keep_awake(url, every=600, *, transport=None, sleep=asyncio.sleep):
+    """Free hosting sleeps after 15 idle minutes, which would stop the poller."""
+    async with httpx.AsyncClient(transport=transport, timeout=60) as http:
+        while True:
+            await sleep(every)
+            try:
+                await http.get(f"{url}/health")
+            except httpx.HTTPError as e:
+                log.warning("Keep-awake ping failed: %s", type(e).__name__)
 
 
 def chase(app):
@@ -58,15 +79,21 @@ def chase(app):
 
 async def run(app, client, tenant, every):
     url = os.getenv("RENDER_EXTERNAL_URL")
+    pinger = asyncio.create_task(keep_awake(url)) if url else None
     if url:
         try:
             await client._request("POST", "/v1/webhooks", 20, json={"url": f"{url}/api/webhooks/tms/{webhook_token()}"})
         except TmsError as e:
             log.warning("Webhook registration failed, polling only: %s", type(e).__name__)
-    while True:
-        try:
-            await poll(app, client, tenant)
-            await asyncio.to_thread(chase, app)
-        except Exception as e:  # the loop must survive anything
-            log.warning("Poll cycle failed: %s", type(e).__name__)
-        await asyncio.sleep(every)
+    try:
+        while True:
+            more = False
+            try:
+                more = await poll(app, client, tenant)
+                await asyncio.to_thread(chase, app)
+            except Exception as e:  # the loop must survive anything
+                log.warning("Poll cycle failed: %s", type(e).__name__)
+            await asyncio.sleep(0 if more else every)
+    finally:
+        if pinger:
+            pinger.cancel()
