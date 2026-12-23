@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from . import worker
+from . import ops, worker
 from .agent import Agent
 from .config import database_url, load_env
 from .db import Conversation, DbWriteStore, make_engine
@@ -190,6 +190,9 @@ def health():
         c.execute(text("select 1"))
     return {"status": "ok", "database": "ok"}
 
+
+app.include_router(ops.public)
+app.include_router(ops.router)
 
 static = Path(__file__).resolve().parents[1] / "static"
 if static.is_dir():

@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import Ops from "./ops.jsx";
 import "./style.css";
 
 const REASONS = { CUSTOMER_NOT_REACHABLE: "Customer not reachable", ADDRESS_ISSUE: "Address issue",
@@ -61,6 +62,7 @@ function App() {
           <option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी</option><option value="ta">தமிழ்</option>
         </select>
         <button onClick={start} disabled={busy}>Start test order</button>
+        <a href="#ops">Ops console</a>
       </header>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="columns">
@@ -91,4 +93,14 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+function Root() {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const changed = () => setHash(location.hash);
+    addEventListener("hashchange", changed);
+    return () => removeEventListener("hashchange", changed);
+  }, []);
+  return hash.startsWith("#ops") ? <Ops /> : <App />;
+}
+
+createRoot(document.getElementById("root")).render(<Root />);
