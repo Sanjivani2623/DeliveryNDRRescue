@@ -35,13 +35,13 @@ async def start_once(app, client, tenant, awb, ndr=None):
     return True
 
 
-async def poll(app, client, tenant, limit=100):
+async def poll(app, client, tenant):
     items = [n async for n in client.iter_ndr("open")]
     with Session(app.state.engine) as s:
         seen = set(s.execute(select(Shipment.awb, Shipment.ndr_id).where(Shipment.tenant == tenant)).all())
     fresh = [n for n in items if (n["awb"], n["ndr_id"]) not in seen]
     fresh.sort(key=lambda n: str(n.get("attempted_at")), reverse=True)  # newest first
-    for n in fresh[:limit]:
+    for n in fresh:
         try:
             await start_once(app, client, tenant, n["awb"], n)
         except TmsError as e:
@@ -66,7 +66,7 @@ async def run(app, client, tenant, every):
     while True:
         try:
             await poll(app, client, tenant)
-            chase(app)
+            await asyncio.to_thread(chase, app)
         except Exception as e:  # the loop must survive anything
             log.warning("Poll cycle failed: %s", type(e).__name__)
         await asyncio.sleep(every)
