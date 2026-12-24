@@ -21,3 +21,4 @@ main.wide { max-width:1400px; }
 .scroll { overflow-x:auto; background:var(--card); } table { border-collapse:collapse; width:100%; font-size:.9rem; }
 th, td { text-align:left; padding:6px 10px; border-bottom:1px solid #dde2ec; white-space:nowrap; } tr.selected { background:#dfe7f7; }
 button.link { background:none; border:0; padding:0; color:var(--accent); text-decoration:underline; cursor:pointer; }
+.desk { background:#d5f0dc; align-self:flex-start; }

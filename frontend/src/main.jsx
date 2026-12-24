@@ -16,13 +16,20 @@ async function api(path, body) {
 function App() {
   const [reason, setReason] = useState("CUSTOMER_NOT_REACHABLE");
   const [language, setLanguage] = useState("en");
-  const [cid, setCid] = useState(null);
+  const [cid, setCid] = useState(location.hash.startsWith("#chat=") ? location.hash.slice(6) : null);
   const [chat, setChat] = useState([]);
   const [view, setView] = useState(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const agent = (messages) => messages.map((m) => ({ who: "agent", text: m.text }));
+  const refresh = async (id) => setChat((await api(`/api/chat/${id}/messages`)).messages);
+  useEffect(() => {
+    if (!cid) return;
+    const load = () => refresh(cid).catch((e) => setError(e.message));
+    load();
+    const timer = setInterval(load, 3000);
+    return () => clearInterval(timer);
+  }, [cid]);
 
   async function run(work) {
     setBusy(true); setError("");
@@ -31,7 +38,7 @@ function App() {
   }
   const start = () => run(async () => {
     const d = await api("/api/chat", { reason_code: reason, language });
-    setCid(d.conversation_id); setChat(agent(d.messages));
+    setChat([]); setCid(d.conversation_id);
     setView(await api(`/api/chat/${d.conversation_id}`));
   });
   const send = (e) => {
@@ -39,15 +46,15 @@ function App() {
     const text = draft.trim();
     if (!text || busy) return;
     run(async () => {
-      const d = await api(`/api/chat/${cid}/messages`, { text });
-      setDraft(""); setChat((c) => [...c, { who: "customer", text }, ...agent(d.messages)]);
+      await api(`/api/chat/${cid}/messages`, { text });
+      setDraft(""); await refresh(cid);
       setView(await api(`/api/chat/${cid}`));
     });
   };
 
   const noReply = () => run(async () => {
-    const d = await api(`/api/chat/${cid}/no-reply`, {});
-    setChat((c) => [...c, ...agent(d.messages)]);
+    await api(`/api/chat/${cid}/no-reply`, {});
+    await refresh(cid);
     setView(await api(`/api/chat/${cid}`));
   });
 
@@ -69,7 +76,7 @@ function App() {
         <section className="chat">
           <ol aria-live="polite">
             {!chat.length && <li className="empty">Pick why the delivery failed, then start a test order.</li>}
-            {chat.map((m, i) => <li key={i} className={m.who}>{m.text}</li>)}
+            {chat.map((m) => <li key={m.id} className={m.sender}>{m.sender === "desk" && <small>Support team<br /></small>}{m.text}</li>)}
           </ol>
           <form onSubmit={send}>
             <input aria-label="Your reply" value={draft} onChange={(e) => setDraft(e.target.value)} disabled={!cid} placeholder="Type as the customer" />

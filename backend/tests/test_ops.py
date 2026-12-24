@@ -4,6 +4,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app import ops
+from app.agent import Context
+from app.tms import TmsClient
 from app.db import Conversation, Shipment
 from app.main import app
 
@@ -54,3 +56,39 @@ def test_list_filters_and_pages_without_the_tms(client):
     assert get(brand="Plum")["total"] == 1050 and get(q="awb00007")["total"] == 1
     assert get(state="done")["total"] == 0
     assert app.state.clients == {}  # no TMS client was even created
+
+
+def test_takeover_silences_agent_and_customer_sees_desk_replies(client):
+    seed(1)
+    with Session(app.state.engine) as s, s.begin():
+        s.add(Context(conversation_id="c0", data={"ndr_id": "N0", "reason": "COD_NOT_READY", "phone": "p",
+                                                  "private": [], "pending": {"action": "rto"}}))
+    h, base = auth(client), "/api/ops/conversations/c0"
+    assert client.post(f"{base}/messages", json={"text": "hi"}, headers=h).status_code == 409
+    client.post(f"{base}/takeover", json={"on": True}, headers=h)
+    assert client.post(f"{base}/messages", json={"text": "This is the desk"}, headers=h).status_code == 200
+    assert client.post("/api/chat/c0/messages", json={"text": "yes"}).json() == {"messages": []}
+    seen = client.get("/api/chat/c0/messages").json()["messages"]
+    assert [(m["sender"], m["text"]) for m in seen] == [("desk", "This is the desk"), ("customer", "yes")]
+    client.post(f"{base}/takeover", json={"on": False}, headers=h)
+    with Session(app.state.engine) as s:
+        assert "pending" not in s.get(Context, "c0").data
+    kinds = [e["kind"] for e in client.get(base, headers=h).json()["timeline"]]
+    assert kinds == ["takeover_started", "desk_message", "customer_replied", "takeover_ended"]
+    assert client.get("/api/ops/conversations/other", headers=h).status_code == 404
+
+
+def test_stop_during_takeover_opts_out_without_an_agent_reply(client, monkeypatch):
+    seed(1)
+    with Session(app.state.engine) as s, s.begin():
+        s.add(Context(conversation_id="c0", data={"ndr_id": "N0", "reason": "COD_NOT_READY", "phone": "p", "private": []}))
+    told = []
+
+    async def opt_out(self, awb, ndr_id):
+        told.append(awb)
+    monkeypatch.setattr(TmsClient, "opt_out", opt_out)
+    h, base = auth(client), "/api/ops/conversations/c0"
+    client.post(f"{base}/takeover", json={"on": True}, headers=h)
+    assert client.post("/api/chat/c0/messages", json={"text": "STOP"}).json() == {"messages": []}
+    assert told == ["AWB00000"] and client.get(base, headers=h).json()["state"] == "opted_out"
+    assert client.post(f"{base}/messages", json={"text": "hi"}, headers=h).status_code == 409

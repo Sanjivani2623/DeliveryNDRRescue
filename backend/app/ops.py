@@ -12,7 +12,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from .agent import Context
-from .db import Conversation, Message, Shipment
+from .db import Conversation, Event, Message, Shipment
 
 TOKEN_SECONDS = 12 * 3600
 
@@ -104,3 +104,49 @@ def stamp(at):
     if isinstance(at, str):
         at = datetime.fromisoformat(at)
     return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).isoformat()
+
+
+def owned(request: Request, cid: str):
+    with Session(request.app.state.engine) as s:
+        conv = s.get(Conversation, cid)
+        if not conv or conv.tenant != tenant():
+            raise HTTPException(404, "Unknown conversation")
+    return cid
+
+
+@router.get("/conversations/{cid}")
+def conversation(request: Request, cid: str = Depends(owned)):
+    with Session(request.app.state.engine) as s:
+        conv = s.get(Conversation, cid)
+        sh = s.get(Shipment, (conv.tenant, conv.awb))
+        events = s.scalars(select(Event).where(Event.tenant == conv.tenant, Event.awb == conv.awb).order_by(Event.id))
+        timeline = [{"at": stamp(e.at), "kind": e.kind, "detail": e.detail} for e in events]
+    messages = [{**m, "at": stamp(m["at"])} for m in request.app.state.agent.messages(cid)]
+    return {"id": cid, "awb": conv.awb, "state": conv.state, "takeover": conv.human_takeover, "language": conv.language,
+            "brand": sh.brand, "reason": sh.reason_code, "cod_amount": sh.data.get("cod_amount"),
+            "messages": messages, "timeline": timeline}
+
+
+class Takeover(BaseModel):
+    on: bool
+
+
+class Reply(BaseModel):
+    text: str
+
+
+@router.post("/conversations/{cid}/takeover")
+async def takeover(request: Request, body: Takeover, cid: str = Depends(owned)):
+    await request.app.state.agent.set_takeover(cid, body.on)
+    return {"takeover": body.on}
+
+
+@router.post("/conversations/{cid}/messages")
+async def reply(request: Request, body: Reply, cid: str = Depends(owned)):
+    text = body.text.strip()[:1000]
+    if not text:
+        raise HTTPException(422, "Write a message first")
+    refused = await request.app.state.agent.desk_send(cid, text)
+    if refused:
+        raise HTTPException(409, refused)
+    return {"sent": True}

@@ -89,7 +89,15 @@ class Agent:
                 conv = s.get(Conversation, cid)
                 ctx = dict(s.get(Context, cid).data)
                 s.add(Message(conversation_id=cid, sender="customer", text=text))
-            if conv.state == "opted_out" or conv.human_takeover:
+            if conv.state == "opted_out":
+                return []
+            if conv.human_takeover:  # the agent says nothing, but STOP still opts out
+                if nlu.STOP.search(text):
+                    await self._opt_out(client, conv, ctx)
+                    with Session(self.engine) as s, s.begin():
+                        s.get(Conversation, cid).state = conv.state
+                else:
+                    self.record(conv.tenant, conv.awb, "customer_replied", to="desk")
                 return []
             replies = await self._turn(client, conv, ctx, text.strip()[:1000])
             with Session(self.engine) as s, s.begin():
@@ -320,6 +328,41 @@ class Agent:
             tenant, awb = conv.tenant, conv.awb
         self.record(tenant, awb, kind, **({"why": "no reply"} if kind == "handoff" else {}))
         return [text] if text else []
+
+    def messages(self, cid):
+        with Session(self.engine) as s:
+            rows = s.scalars(select(Message).where(Message.conversation_id == cid).order_by(Message.id))
+            return [{"id": m.id, "sender": m.sender, "text": m.text, "at": m.at.isoformat()} for m in rows]
+
+    def lock(self, cid):
+        return self.locks.setdefault(cid, asyncio.Lock())
+
+    async def set_takeover(self, cid, on):
+        async with self.lock(cid):  # waits for a reply or TMS write already in progress
+            with Session(self.engine) as s, s.begin():
+                conv, row = s.get(Conversation, cid), s.get(Context, cid)
+                if conv.human_takeover == on:
+                    return
+                conv.human_takeover = on
+                if not on:  # a half-made confirmation must not be executed after the desk has talked
+                    row.data = {k: v for k, v in row.data.items() if k not in ("pending", "draft", "address", "asked_landmark")}
+                    if conv.state in ("confirm", "handoff"):
+                        conv.state = "open"
+                tenant, awb = conv.tenant, conv.awb
+            self.record(tenant, awb, "takeover_started" if on else "takeover_ended")
+
+    async def desk_send(self, cid, text):
+        """Returns why the message was refused, or None once it is saved."""
+        async with self.lock(cid):
+            with Session(self.engine) as s, s.begin():
+                conv, ctx = s.get(Conversation, cid), s.get(Context, cid).data
+                if not conv.human_takeover:
+                    return "Take over the conversation first"
+                if conv.state == "opted_out" or (not ctx.get("test_order") and s.get(OptOut, (conv.tenant, ctx["phone"]))):
+                    return "The customer has opted out"
+                s.add(Message(conversation_id=cid, sender="desk", text=text))
+                tenant, awb = conv.tenant, conv.awb
+            self.record(tenant, awb, "desk_message")
 
     def view(self, cid):
         with Session(self.engine) as s:

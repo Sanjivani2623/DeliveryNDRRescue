@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import List from "./list.jsx";
+import Detail from "./detail.jsx";
 
 export async function opsApi(path, body) {
   const headers = { Authorization: `Bearer ${sessionStorage.getItem("ops") || ""}` };
@@ -46,6 +47,7 @@ export default function Ops() {
         <a href="#">Customer chat</a>
         <button onClick={() => { sessionStorage.removeItem("ops"); setIn(false); }}>Log out</button>
       </header>
+      {cid && <Detail key={cid} cid={cid} />}
       <List open={setCid} selected={cid} />
     </main>
   );

@@ -156,6 +156,17 @@ async def chat_message(cid: str, body: Text):
     return await deliver(cid, body.text, server_key())
 
 
+@app.get("/api/chat/{cid}/messages")
+def chat_messages(cid: str):
+    """Polled by the customer chat, so desk replies show up. Database only."""
+    tenant = hashlib.sha256(server_key().encode()).hexdigest()
+    with Session(app.state.engine) as s:
+        conv = s.get(Conversation, cid)
+    if not conv or conv.tenant != tenant:
+        raise HTTPException(404, "Unknown conversation")
+    return {"messages": app.state.agent.messages(cid)}
+
+
 @app.post("/api/chat/{cid}/no-reply")
 async def chat_no_reply(cid: str):
     """Demo control: act as if the reminder timer has run out."""
