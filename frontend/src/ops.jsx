@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import List from "./list.jsx";
 import Detail from "./detail.jsx";
 import Metrics from "./metrics.jsx";
+import Cost from "./cost.jsx";
 
 export async function opsApi(path, body) {
   const headers = { Authorization: `Bearer ${sessionStorage.getItem("ops") || ""}` };
@@ -49,6 +50,7 @@ export default function Ops() {
         <button onClick={() => { sessionStorage.removeItem("ops"); setIn(false); }}>Log out</button>
       </header>
       <Metrics />
+      <Cost />
       {cid && <Detail key={cid} cid={cid} />}
       <List open={setCid} selected={cid} />
     </main>

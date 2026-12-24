@@ -66,6 +66,17 @@ class OptOut(Base):
     phone_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class LlmUsage(Base):
+    """Token counts per Gemini call. A new table, so create_all adds it without touching live data."""
+    __tablename__ = "llm_usage"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(64), index=True)
+    awb: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(48))
+    input_tokens: Mapped[int]
+    output_tokens: Mapped[int]
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 def make_engine(url):
     engine = create_engine(url, pool_pre_ping=True)
     Base.metadata.create_all(engine)

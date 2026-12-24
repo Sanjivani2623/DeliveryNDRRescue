@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app import ops
 from app.agent import Context
 from app.tms import TmsClient
-from app.db import Conversation, Event, Message, Shipment
+from app.db import Conversation, Event, LlmUsage, Message, Shipment
 from app.main import app
 
 
@@ -109,3 +109,12 @@ def test_metrics_count_each_shipment_once(client):
                         at=start + timedelta(minutes=minutes)))
     m = client.get("/api/ops/metrics", headers=auth(client)).json()
     assert [m[k] for k in ("contacted", "replied", "resolved", "rescued", "rescued_percent", "median_minutes")] == [3, 1, 2, 1, 33.3, 20]
+
+
+def test_cost_uses_recorded_tokens(client):
+    seed(1)
+    with Session(app.state.engine) as s, s.begin():
+        s.add(LlmUsage(tenant=ops.tenant(), awb="AWB00000", model="m", input_tokens=1_000_000, output_tokens=0))
+    c = client.get("/api/ops/cost", params={"monthly_ndrs": 1000, "rescue_percent": 50}, headers=auth(client)).json()
+    assert c["measured"]["gemini_inr"] == 27.87 and c["parts"]["gemini"] == 55.74
+    assert c["parts"]["hosting"] == 2.47 and c["measured"]["usage_inr_per_rescued"] is None

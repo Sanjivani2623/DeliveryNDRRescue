@@ -12,7 +12,7 @@ from sqlalchemy import JSON, String, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from . import nlu
-from .db import Base, Conversation, Event, Message, OptOut, Shipment
+from .db import Base, Conversation, Event, LlmUsage, Message, OptOut, Shipment
 from .templates import day_name, say, slot_name
 from .tms import TmsError, TmsUnknownResult, WriteConflict
 
@@ -51,6 +51,10 @@ class Agent:
     def record(self, tenant, awb, kind, **detail):
         with Session(self.engine) as s, s.begin():
             s.add(Event(tenant=tenant, awb=awb, kind=kind, detail=detail))
+
+    def record_usage(self, tenant, awb, model, input_tokens, output_tokens):
+        with Session(self.engine) as s, s.begin():
+            s.add(LlmUsage(tenant=tenant, awb=awb, model=model, input_tokens=input_tokens, output_tokens=output_tokens))
 
     async def start(self, client, tenant, awb, language=None, test_order=False, ndr=None):
         """Returns (conversation_id, messages), or None if the TMS has no NDR for this AWB."""
@@ -133,7 +137,8 @@ class Agent:
         # Address-like text and bare yes/no are settled locally; everything else goes to Gemini.
         bare = intent in ("yes", "no") and len(text.split()) <= 4
         if not (collecting or has_address or bare):
-            llm = await nlu.gemini_intent(nlu.mask(text, ctx["private"]), f"reason {ctx['reason']}, awaiting confirmation: {bool(pending)}", today)
+            llm = await nlu.gemini_intent(nlu.mask(text, ctx["private"]), f"reason {ctx['reason']}, awaiting confirmation: {bool(pending)}", today,
+                                          on_usage=lambda *used: self.record_usage(conv.tenant, conv.awb, *used))
             if llm:
                 if llm["intent"] != "unclear" and intent not in ("abuse", "discount", "prepaid"):
                     intent = llm["intent"]

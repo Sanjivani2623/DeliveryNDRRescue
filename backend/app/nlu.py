@@ -98,7 +98,7 @@ SCHEMA = {"type": "OBJECT", "required": ["intent"], "properties": {
 _turn = itertools.count()
 
 
-async def gemini_intent(masked, context, today):
+async def gemini_intent(masked, context, today, on_usage=None):
     """Structured intent, or None if every key fails. Replies are never written by the model."""
     keys = [k for k in (os.getenv(f"GEMINI_API_KEY_{i}") for i in (1, 2, 3)) if k]
     if not keys:
@@ -119,6 +119,10 @@ async def gemini_intent(masked, context, today):
             try:
                 r = await http.post(url, json=body, headers={"x-goog-api-key": keys[(start + i) % len(keys)]})
                 r.raise_for_status()
+                used = r.json().get("usageMetadata") or {}
+                if on_usage and used:  # thinking tokens are billed as output
+                    on_usage(os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"), used.get("promptTokenCount", 0),
+                             used.get("candidatesTokenCount", 0) + used.get("thoughtsTokenCount", 0))
                 out = json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
                 if out.get("intent") in INTENTS:
                     return out

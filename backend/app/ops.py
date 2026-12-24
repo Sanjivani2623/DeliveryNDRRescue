@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
-from . import metrics
+from . import cost, metrics
 from .agent import Context
 from .db import Conversation, Event, Message, Shipment
 
@@ -156,3 +156,10 @@ async def reply(request: Request, body: Reply, cid: str = Depends(owned)):
 @router.get("/metrics")
 def metric_values(request: Request):
     return metrics.compute(request.app.state.engine, tenant())
+
+
+@router.get("/cost")
+def cost_per_rescue(request: Request, monthly_ndrs: int = Query(2000, ge=1, le=1_000_000),
+                    rescue_percent: float = Query(35, ge=1, le=100)):
+    engine, mine = request.app.state.engine, tenant()
+    return cost.compute(engine, mine, metrics.compute(engine, mine)["rescued"], monthly_ndrs, rescue_percent / 100)
