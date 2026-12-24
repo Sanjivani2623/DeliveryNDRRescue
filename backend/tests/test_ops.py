@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -5,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from sqlalchemy.orm import Session
 
-from app import ops
+from app import ops, worker
 from app.agent import Context
 from app.tms import TmsClient
 from app.db import Conversation, Event, LlmUsage, Message, Shipment
@@ -118,3 +119,19 @@ def test_cost_uses_recorded_tokens(client):
     c = client.get("/api/ops/cost", params={"monthly_ndrs": 1000, "rescue_percent": 50}, headers=auth(client)).json()
     assert c["measured"]["gemini_inr"] == 27.87 and c["parts"]["gemini"] == 55.74
     assert c["parts"]["hosting"] == 2.47 and c["measured"]["usage_inr_per_rescued"] is None
+
+
+def test_webhook_during_a_start_does_not_start_twice(client, monkeypatch):
+    started = []
+
+    async def slow_start(client_, tenant, awb, ndr=None):
+        await asyncio.sleep(0.05)
+        started.append(awb)
+        with Session(app.state.engine) as s, s.begin():
+            s.merge(Shipment(tenant=tenant, awb=awb, ndr_id=ndr["ndr_id"], brand="b", reason_code="r", data={}))
+    monkeypatch.setattr(app.state.agent, "start", slow_start)
+    ndr = {"ndr_id": "N1", "status": "open"}
+
+    async def both():
+        return await asyncio.gather(*(worker.start_once(app, None, "t", "A1", ndr) for _ in range(2)))
+    assert sorted(asyncio.run(both())) == [False, True] and started == ["A1"]

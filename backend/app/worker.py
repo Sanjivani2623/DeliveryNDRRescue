@@ -14,6 +14,8 @@ from .tms import TmsError
 
 log = logging.getLogger("worker")
 _starting = set()
+# Held while a conversation is being started, so a webhook or poll cannot start the same NDR twice.
+start_lock = asyncio.Lock()
 
 
 def webhook_token():
@@ -25,15 +27,16 @@ async def start_once(app, client, tenant, awb, ndr=None):
     ndr = ndr or await client.ndr_for_awb(awb)
     if not ndr or ndr.get("status", "open") != "open" or (tenant, awb) in _starting:
         return False
-    with Session(app.state.engine) as s:
-        row = s.get(Shipment, (tenant, awb))
-        if row and row.ndr_id == ndr["ndr_id"]:
-            return False
-    _starting.add((tenant, awb))
-    try:
-        await app.state.agent.start(client, tenant, awb, ndr=ndr)
-    finally:
-        _starting.discard((tenant, awb))
+    async with start_lock:
+        with Session(app.state.engine) as s:
+            row = s.get(Shipment, (tenant, awb))
+            if row and row.ndr_id == ndr["ndr_id"]:
+                return False
+        _starting.add((tenant, awb))
+        try:
+            await app.state.agent.start(client, tenant, awb, ndr=ndr)
+        finally:
+            _starting.discard((tenant, awb))
     return True
 
 

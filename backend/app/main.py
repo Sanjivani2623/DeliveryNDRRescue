@@ -139,16 +139,17 @@ async def eval_message(cid: str, body: Text):
 async def chat_start(body: ChatStart):
     """Demo chat: creates a fresh sandbox NDR, then starts its conversation."""
     key = server_key()
-    async with httpx.AsyncClient(base_url=tms_url(), timeout=15, headers={"Authorization": f"Bearer {key}"}) as http:
-        for _ in range(4):
-            r = await http.post("/v1/sandbox/ndr", json={"reason_code": body.reason_code, "language": body.language, "customer_name": "Demo Customer"})
-            if r.status_code < 500:
-                break
-    if r.status_code >= 300:
-        raise HTTPException(502, "Could not create a test order in the sandbox")
-    data = r.json()
-    awb = data.get("awb") or data.get("data", {}).get("awb")
-    return await open_conversation(key, awb, body.language, test_order=True)
+    async with worker.start_lock:  # the new order's webhook must wait for this start
+        async with httpx.AsyncClient(base_url=tms_url(), timeout=15, headers={"Authorization": f"Bearer {key}"}) as http:
+            for _ in range(4):
+                r = await http.post("/v1/sandbox/ndr", json={"reason_code": body.reason_code, "language": body.language, "customer_name": "Demo Customer"})
+                if r.status_code < 500:
+                    break
+        if r.status_code >= 300:
+            raise HTTPException(502, "Could not create a test order in the sandbox")
+        data = r.json()
+        awb = data.get("awb") or data.get("data", {}).get("awb")
+        return await open_conversation(key, awb, body.language, test_order=True)
 
 
 @app.post("/api/chat/{cid}/messages")
