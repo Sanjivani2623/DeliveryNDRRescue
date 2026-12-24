@@ -14,7 +14,7 @@ About 18% of COD shipments fail on the first attempt. The desk calls from a spre
 |---|---|---|
 | RTO rate | RTO / shipments on pilot brands | 31% to below 24% |
 | Re-attempt success | delivered / re-attempts booked | above 70% |
-| Time to resolve | median, NDR to recorded outcome | under 2 hours |
+| Time to resolve | median, first message to recorded outcome | under 2 hours |
 | First contact | NDR to first message | within 30 minutes |
 | Cost | LLM and channel spend / rescued shipment | under INR 10 |
 | Reply rate | replied / contacted | baseline in week 1 |

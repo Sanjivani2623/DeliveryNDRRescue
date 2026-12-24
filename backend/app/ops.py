@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
+from . import metrics
 from .agent import Context
 from .db import Conversation, Event, Message, Shipment
 
@@ -150,3 +151,8 @@ async def reply(request: Request, body: Reply, cid: str = Depends(owned)):
     if refused:
         raise HTTPException(409, refused)
     return {"sent": True}
+
+
+@router.get("/metrics")
+def metric_values(request: Request):
+    return metrics.compute(request.app.state.engine, tenant())

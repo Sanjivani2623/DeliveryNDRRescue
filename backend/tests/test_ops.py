@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -6,7 +8,7 @@ from sqlalchemy.orm import Session
 from app import ops
 from app.agent import Context
 from app.tms import TmsClient
-from app.db import Conversation, Shipment
+from app.db import Conversation, Event, Message, Shipment
 from app.main import app
 
 
@@ -92,3 +94,18 @@ def test_stop_during_takeover_opts_out_without_an_agent_reply(client, monkeypatc
     assert client.post("/api/chat/c0/messages", json={"text": "STOP"}).json() == {"messages": []}
     assert told == ["AWB00000"] and client.get(base, headers=h).json()["state"] == "opted_out"
     assert client.post(f"{base}/messages", json={"text": "hi"}, headers=h).status_code == 409
+
+
+def test_metrics_count_each_shipment_once(client):
+    seed(4)
+    start = datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
+    with Session(app.state.engine) as s, s.begin():
+        for i in range(3):
+            s.add(Message(conversation_id=f"c{i}", sender="agent", text="hi", at=start))
+        s.add(Message(conversation_id="c0", sender="customer", text="ok", at=start))
+        s.add(Message(conversation_id="other", sender="agent", text="hi", at=start))
+        for awb, action, minutes in (("AWB00000", "reattempt", 10), ("AWB00001", "rto", 30)):
+            s.add(Event(tenant=ops.tenant(), awb=awb, kind="tms_updated", detail={"action": action},
+                        at=start + timedelta(minutes=minutes)))
+    m = client.get("/api/ops/metrics", headers=auth(client)).json()
+    assert [m[k] for k in ("contacted", "replied", "resolved", "rescued", "rescued_percent", "median_minutes")] == [3, 1, 2, 1, 33.3, 20]
