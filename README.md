@@ -43,10 +43,10 @@ To try takeover: start a test order, open the console, open that AWB, press "Tak
 | M2 TMS client: retries, rate limit, pagination, idempotent writes | Done |
 | M3 Conversation agent: 5 reasons, English, Hinglish, Hindi, Tamil, one reminder, abuse | Done |
 | M4 Write-back and timeline | Done |
-| M5 Console: list, filters, conversation, takeover, metrics | Built and unit tested; not yet verified on the live link |
+| M5 Console: list, filters, conversation, takeover, metrics | Done |
 | M6 PII masking, no promises, STOP opt-out | Done |
 | Eval hooks and eval harness | Done |
-| Cost per rescued shipment | Built (projection, assumptions on screen); not yet verified on the live link |
+| Cost per rescued shipment | Done (projection, assumptions on screen) |
 | Per-brand config, voice calls | Not built |
 
 Known limits
