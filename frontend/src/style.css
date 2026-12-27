@@ -1,21 +1,21 @@
 /* Tokens --------------------------------------------------------------- */
 :root {
-  --ink: #241b22;
-  --ink-soft: #6b5b63;
-  --paper: #faf7f2;
+  --ink: #23262b;
+  --ink-soft: #5b616b;
+  --paper: #f3f2ee;
   --surface: #ffffff;
-  --line: #e8ded2;
-  --line-soft: #f1ebe0;
-  --accent: #9c2b3a;
-  --accent-dark: #7c1f2c;
-  --accent-bright: #d9707b;
-  --accent-ink: #5c1620;
-  --accent-wash: #f6e0e1;
-  --good: #2f6e4f;
-  --good-wash: #e2f0e7;
-  --warn: #9c6a17;
-  --warn-wash: #faeed7;
-  --mine: #fbe9df;
+  --line: #e1ddd3;
+  --line-soft: #eceae3;
+  --accent: #4a5a73;
+  --accent-dark: #38455a;
+  --accent-bright: #8ea3c4;
+  --accent-ink: #2d3747;
+  --accent-wash: #e6eaf0;
+  --good: #3f7d4a;
+  --good-wash: #e2efe3;
+  --warn: #9c6a1f;
+  --warn-wash: #f5ead7;
+  --mine: #eceef2;
   --radius-s: 6px;
   --radius-m: 10px;
   --radius-l: 20px;
@@ -134,7 +134,7 @@ ul.timeline small { color: var(--ink-soft); }
 }
 .pill-open, .pill-confirm { background: var(--warn-wash); color: var(--warn); border-color: #ecd9ae; }
 .pill-done { background: var(--good-wash); color: var(--good); border-color: #bfe0cf; }
-.pill-handoff { background: var(--accent-wash); color: var(--accent-ink); border-color: #e9c1c6; }
+.pill-handoff { background: var(--accent-wash); color: var(--accent-ink); border-color: #c7d1e0; }
 .pill-closed, .pill-opted_out { background: var(--line-soft); color: var(--ink-soft); border-color: var(--line); }
 
 /* Login ---------------------------------------------------------------------*/
@@ -178,9 +178,11 @@ ul.timeline small { color: var(--ink-soft); }
 .tab-panel label input { width: 140px; }
 
 /* Filters / toolbar -------------------------------------------------------------*/
-.filters, .pager { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0; }
 .filters input[type=checkbox] { width: auto; flex: none; }
 .filters label { display: flex; align-items: center; gap: 6px; font-size: .88rem; color: var(--ink-soft); }
+.pager { display: flex; justify-content: space-between; align-items: center; margin: 14px 0; gap: 12px; }
+.pager span { color: var(--ink-soft); font-size: .88rem; }
 
 /* Table ----------------------------------------------------------------------*/
 .scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-m); }
