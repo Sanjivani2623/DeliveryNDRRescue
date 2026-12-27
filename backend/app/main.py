@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -29,7 +29,11 @@ async def lifespan(app: FastAPI):
     app.state.clients = {}  # tenant hash -> client; keys live in memory only
     task, key = None, os.getenv("TMS_API_KEY")
     every = int(os.getenv("POLL_SECONDS", "300"))
-    if key and every > 0:
+    # Vercel Functions don't keep a process alive between requests, so an infinite
+    # background loop here would just be orphaned on every cold start. On Vercel,
+    # polling instead runs once per invocation of /api/cron/poll (see below), wired
+    # to a Vercel Cron Job. Render and local dev are unaffected: VERCEL is unset there.
+    if key and every > 0 and not os.getenv("VERCEL"):
         tenant, client = client_for(key)
         task = asyncio.create_task(worker.run(app, client, tenant, every))
     yield
@@ -71,6 +75,26 @@ async def tms_webhook(token: str, body: dict, later: BackgroundTasks):
         tenant, client = client_for(os.environ["TMS_API_KEY"])
         later.add_task(worker.start_once, app, client, tenant, str(awb))
     return {"received": True}
+
+
+@app.get("/api/cron/poll")
+async def cron_poll(request: Request):
+    """One poll-and-chase cycle, for a Vercel Cron Job to call on a schedule.
+
+    Render and local dev use worker.run's own loop instead and never hit this route.
+    Vercel sends Authorization: Bearer <CRON_SECRET> automatically when CRON_SECRET
+    is set as a project env var; without a matching secret this always 404s.
+    """
+    secret = os.getenv("CRON_SECRET")
+    if not secret or request.headers.get("authorization") != f"Bearer {secret}":
+        raise HTTPException(404)
+    key = os.getenv("TMS_API_KEY")
+    if not key:
+        return {"skipped": "TMS_API_KEY is not set"}
+    tenant, client = client_for(key)
+    more_pending = await worker.poll(app, client, tenant)
+    await asyncio.to_thread(worker.chase, app)
+    return {"more_pending": more_pending}
 
 
 async def open_conversation(api_key, awb, language=None, test_order=False):

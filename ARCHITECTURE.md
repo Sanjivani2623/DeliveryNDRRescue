@@ -50,5 +50,6 @@ States: `open -> confirm -> done | closed | handoff | opted_out`.
 | Console refreshes by polling | Simple, one service | A few seconds of delay |
 | One shared desk password, signed token | No user tables | No per-agent audit; changing the password logs everyone out |
 | In-process rate limiter and locks | No extra infrastructure | Only correct with one instance |
+| Vercel as a second deployment target | A link that doesn't depend on Render staying up | Breaks the "only correct with one instance" assumption above: Vercel can run concurrent requests on separate, short-lived function instances with no shared memory, so the in-process rate limiter and locks stop being globally correct there. Acceptable for a demo; a real multi-instance deployment would need the rate limiter and locks moved into Postgres or Redis. |
 | Customer chat identified by a random conversation id | No customer login | Anyone with the link can read and reply |
 | Message text stored as typed | The desk can read the chat | Addresses are in the database; needs a retention rule before a real rollout |

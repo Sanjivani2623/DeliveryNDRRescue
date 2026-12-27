@@ -4,6 +4,7 @@ Dellivery NDR Rescue: an agent that rescues failed deliveries over a WhatsApp-st
 - Customer chat: https://dellivery-ndr-rescue-qmvg.onrender.com
 - Ops console: https://dellivery-ndr-rescue-qmvg.onrender.com/#ops
 - Health: https://dellivery-ndr-rescue-qmvg.onrender.com/health
+- Vercel mirror: see "Deploying to Vercel" below (same code, a separate deployment target)
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/discovery.md](docs/discovery.md).
 
@@ -58,10 +59,57 @@ Known limits
 
 ## Run the eval harness
     cd backend
-    python eval/run.py
+    python -m eval.run eval/samples.jsonl
+
+`eval/run.py` takes the samples file as its first argument (not zero arguments, as
+earlier revisions of this README said) and must be run as a module so `app` imports
+correctly. The 300-sample file the "Eval accuracy" numbers below are based on isn't
+checked into this repo; `eval/run.py` scores whatever JSONL file you point it at, so
+you can verify the harness itself against a small file of your own in the same
+`{"conversation_id", "brand", "reason_code", "language", "city", "customer_turns",
+"gold": {"action": ...}}` shape.
+
+## Deploying to Vercel
+This app also deploys to Vercel, as a second target alongside Render, using Vercel's
+native Python runtime (not the Dockerfile above, which assumes a long-running process
+and isn't how Vercel Functions execute code):
+
+- `pyproject.toml` at the repo root points Vercel at the nested entrypoint
+  (`backend.app.main:app`) and defines the build step that compiles the frontend
+  into `backend/static` before the Python function is packaged.
+- `requirements.txt` at the repo root is a hand-kept mirror of
+  `backend/requirements.txt`, since Vercel's installer looks for it at the project
+  root rather than inside `backend/`.
+- **Postgres is required**, not optional, for the chat flow to actually work on
+  Vercel: each HTTP request can land on a different, short-lived function instance,
+  so the local SQLite file used by default has nothing to persist to between a
+  conversation's messages. Render already works this way too (see `render.yaml`);
+  Vercel just has no default of its own, so `DATABASE_URL` must be set explicitly,
+  e.g. via Vercel's Neon or Supabase integration.
+- The continuous TMS poller (`worker.run`'s loop) only starts when the `VERCEL` env
+  var is unset, since an infinite loop makes no sense inside a function that's
+  expected to return and freeze. On Vercel, `GET /api/cron/poll` runs one poll-and-
+  chase cycle instead, meant to be hit by a Vercel Cron Job (configured in
+  `vercel.json`, currently once a day, which is the minimum interval the Hobby plan
+  allows). It checks the `Authorization: Bearer <CRON_SECRET>` header Vercel adds
+  automatically when a `CRON_SECRET` project env var is set, and 404s otherwise.
+  This polling path isn't needed for the demo itself: "Start test order" creates and
+  drives a conversation synchronously, with no dependency on the background poller.
+- Required env vars are the same ones in the table above, plus `CRON_SECRET` if you
+  want the scheduled poll to run at all (optional for just trying the chat and ops
+  console).
+
+## Known test flakiness
+`tests/test_agent.py` has two cases that hardcode the word "tomorrow" ("kal") in a
+customer reply. The app correctly refuses Sunday delivery slots, so on any Saturday,
+"tomorrow" resolves to a blocked Sunday and those two tests fail — not because the
+agent is broken, but because the test's relative date collides with a real business
+rule. `eval/run.py` already avoids this by freezing `now_ist()` to a fixed time;
+`test_agent.py` doesn't yet use the same fixture.
 
 ## AI usage log
 - Day 1: Claude wrote the TMS client, schema, tests, deploy files and discovery draft.
 - Day 2: AI wrote the agent, NLU, templates, endpoints, web chat and tests; ran the sandbox end-to-end script.
 - Day 3: AI added Hindi and Tamil, reminders, polling, webhook and the eval harness, then fixed backlog blocking and idle sleep.
 - Day 4: Claude built the ops login, list, conversation view, takeover, metrics, cost figure and docs, and looked up the prices used.
+- Day 5: Claude redesigned the frontend (color system, typography, status pills, tabs), cloned and ran the app end-to-end to verify it, found and documented the eval-command and flaky-test issues above, and added the Vercel deployment path (pyproject.toml entrypoint, root requirements.txt, guarded poller, cron endpoint).
