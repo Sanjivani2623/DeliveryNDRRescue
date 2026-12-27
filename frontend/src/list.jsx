@@ -43,9 +43,9 @@ export default function List({ open, selected }) {
           <thead><tr><th>AWB</th><th>Brand</th><th>Reason</th><th>Language</th><th>Status</th><th>Last activity</th></tr></thead>
           <tbody>{data?.rows.map((r) => (
             <tr key={r.id} className={r.id === selected ? "selected" : ""}>
-              <td><button className="link" onClick={() => open(r.id)}>{r.awb}</button>{r.demo && <small> demo</small>}</td>
+              <td><button className="link awb" onClick={() => open(r.id)}>{r.awb}</button>{r.demo && <small>demo</small>}</td>
               <td>{r.brand}</td><td>{REASONS[r.reason] || r.reason}</td><td>{LANGUAGES[r.language]}</td>
-              <td>{STATES[r.state] || r.state}{r.takeover && " · desk"}</td>
+              <td><span className={`pill pill-${r.state}`}>{STATES[r.state] || r.state}</span>{r.takeover && <small>desk</small>}</td>
               <td>{new Date(r.last_at).toLocaleString()}</td>
             </tr>))}</tbody>
         </table>

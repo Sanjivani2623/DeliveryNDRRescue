@@ -26,13 +26,18 @@ function Login({ done }) {
   };
   return (
     <main>
-      <h1>Ops console</h1>
-      <form onSubmit={submit}>
-        <input type="password" aria-label="Password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        <button>Log in</button>
-      </form>
-      {error && <p className="error" role="alert">{error}</p>}
-      <p><a href="#">Customer chat</a></p>
+      <div className="login-wrap">
+        <div className="login-card">
+          <span className="mark">Dellivery</span>
+          <p className="tagline">Ops console</p>
+          <form onSubmit={submit}>
+            <input type="password" aria-label="Password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <button className="primary">Log in</button>
+          </form>
+          {error && <p className="error" role="alert">{error}</p>}
+          <a href="#">Customer chat</a>
+        </div>
+      </div>
     </main>
   );
 }
@@ -44,11 +49,16 @@ export default function Ops() {
   if (!in_) return <Login done={() => setIn(true)} />;
   return (
     <main className="wide">
-      <header>
-        <h1>Ops console</h1>
-        <a href="#">Customer chat</a>
-        <button onClick={() => { sessionStorage.removeItem("ops"); setIn(false); }}>Log out</button>
-      </header>
+      <div className="topbar">
+        <div className="brand">
+          <span className="mark">Dellivery</span>
+          <span className="tagline">Ops console</span>
+        </div>
+        <nav>
+          <a href="#">Customer chat</a>
+          <button className="ghost" onClick={() => { sessionStorage.removeItem("ops"); setIn(false); }}>Log out</button>
+        </nav>
+      </div>
       <Metrics />
       <Cost />
       {cid && <Detail key={cid} cid={cid} />}

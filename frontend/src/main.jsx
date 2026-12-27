@@ -60,38 +60,45 @@ function App() {
 
   return (
     <main>
-      <header>
-        <h1>Dellivery delivery chat</h1>
+      <div className="topbar">
+        <div className="brand">
+          <span className="mark">Dellivery</span>
+          <span className="tagline">Delivery chat</span>
+        </div>
+        <nav><a href="#ops">Ops console</a></nav>
+      </div>
+      <div className="setup">
+        <span className="label">Why delivery failed</span>
         <select aria-label="Why delivery failed" value={reason} onChange={(e) => setReason(e.target.value)}>
           {Object.entries(REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <select aria-label="Language" value={language} onChange={(e) => setLanguage(e.target.value)}>
           <option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी</option><option value="ta">தமிழ்</option>
         </select>
-        <button onClick={start} disabled={busy}>Start test order</button>
-        <a href="#ops">Ops console</a>
-      </header>
+        <span className="spacer" />
+        <button className="primary" onClick={start} disabled={busy}>{busy && !cid ? "Starting…" : "Start test order"}</button>
+      </div>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="columns">
         <section className="chat">
           <ol aria-live="polite">
-            {!chat.length && <li className="empty">Pick why the delivery failed, then start a test order.</li>}
-            {chat.map((m) => <li key={m.id} className={m.sender}>{m.sender === "desk" && <small>Support team<br /></small>}{m.text}</li>)}
+            {!chat.length && <li className="empty">Pick why the delivery failed, then start a test order to see the conversation.</li>}
+            {chat.map((m) => <li key={m.id} className={m.sender}>{m.sender === "desk" && <small>Support team</small>}{m.text}</li>)}
           </ol>
           <form onSubmit={send}>
             <input aria-label="Your reply" value={draft} onChange={(e) => setDraft(e.target.value)} disabled={!cid} placeholder="Type as the customer" />
             <button disabled={!cid || busy}>{busy ? "Sending" : "Send"}</button>
-            <button type="button" onClick={noReply} disabled={!cid || busy}>Simulate no reply</button>
+            <button type="button" className="ghost" onClick={noReply} disabled={!cid || busy}>Simulate no reply</button>
           </form>
         </section>
         {view && (
-          <aside>
-            <h2>{view.awb}</h2>
-            <dl>{Object.entries(view.tms || { TMS: "not answering" }).map(([k, v]) => (
+          <aside className="waybill">
+            <div className="awb">{view.awb}</div>
+            <dl className="facts">{Object.entries(view.tms || { TMS: "not answering" }).map(([k, v]) => (
               <div key={k}><dt>{k.replaceAll("_", " ")}</dt><dd>{v && typeof v === "object" ? Object.values(v).join(", ") : String(v ?? "none")}</dd></div>))}</dl>
             <h2>Timeline</h2>
-            <ul>{view.timeline.map((t, i) => (
-              <li key={i}><time>{new Date(t.at).toLocaleTimeString()}</time> {t.kind.replaceAll("_", " ")}
+            <ul className="timeline">{view.timeline.map((t, i) => (
+              <li key={i}><time>{new Date(t.at).toLocaleTimeString()}</time>{t.kind.replaceAll("_", " ")}
                 <small> {Object.values(t.detail).join(", ")}</small></li>))}</ul>
           </aside>
         )}
