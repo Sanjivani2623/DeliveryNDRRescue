@@ -8,6 +8,27 @@ Dellivery NDR Rescue: an agent that rescues failed deliveries over a WhatsApp-st
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/discovery.md](docs/discovery.md).
 
+## Screenshots
+In case a live link is down when you're reading this:
+
+**Customer chat** — picking a reason starts a synthetic test order; the panel on the
+right mirrors the TMS record and timeline live as the conversation progresses.
+
+| Before starting | After a confirmed outcome |
+|---|---|
+| ![Customer chat, empty state](docs/screenshots/chat-empty.png) | ![Customer chat, RTO confirmed](docs/screenshots/chat-confirmed.png) |
+
+**Ops console** — the dashboard, a conversation opened for review, human takeover in
+progress, and the cost-projection tab.
+
+| Dashboard | Conversation detail |
+|---|---|
+| ![Ops dashboard](docs/screenshots/ops-dashboard.png) | ![Ops conversation detail](docs/screenshots/ops-detail.png) |
+
+| Human takeover | Cost projection |
+|---|---|
+| ![Ops console during takeover](docs/screenshots/ops-takeover.png) | ![Cost projection tab](docs/screenshots/ops-cost-tab.png) |
+
 ## Setup (Python 3.12, Node 22 or later)
     py -3.12 -m venv .venv
     .venv\Scripts\activate
@@ -98,6 +119,13 @@ and isn't how Vercel Functions execute code):
 - Required env vars are the same ones in the table above, plus `CRON_SECRET` if you
   want the scheduled poll to run at all (optional for just trying the chat and ops
   console).
+
+**Status: not yet working.** The Vercel deployment currently returns
+`500 FUNCTION_INVOCATION_FAILED` on every request; the frontend build step succeeds
+(confirmed in Vercel's build log), so the crash is happening at runtime, most likely
+during the eager `Base.metadata.create_all()` call against Postgres in `lifespan`.
+Root cause not yet confirmed from a runtime traceback. Render is the link to use
+until this is fixed.
 
 ## Known test flakiness
 `tests/test_agent.py` has two cases that hardcode the word "tomorrow" ("kal") in a
