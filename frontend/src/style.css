@@ -157,16 +157,25 @@ ul.timeline small { color: var(--ink-soft); }
 .dash .stat.hero dt { color: #cfd3dd; }
 .dash .stat dd { margin: 0; font-family: var(--font-display); font-size: 1.7rem; }
 .dash .stat.hero dd { font-size: 2.1rem; color: var(--accent-bright); }
-details.info { margin: 0 0 8px; font-size: .85rem; color: var(--ink-soft); }
-details.info summary { cursor: pointer; padding: 6px 2px; }
-details.info[open] summary { color: var(--ink); }
-details.info ul { margin: 6px 0 10px; padding-left: 20px; }
-details.cost { margin: 0 0 20px; font-size: .9rem; }
-details.cost summary { cursor: pointer; padding: 8px 2px; font-size: .95rem; }
-details.cost summary b { color: var(--accent-dark); }
-details.cost .filters { margin: 10px 0; }
-details.cost label { display: flex; flex-direction: column; gap: 4px; font-size: .82rem; color: var(--ink-soft); }
-details.cost label input { width: 140px; }
+.info-tabs { margin: 0 0 22px; }
+.tab-bar { display: flex; gap: 4px; border-bottom: 1px solid var(--ink); }
+.tab-bar .tab {
+  background: none; border: 1px solid transparent; border-bottom: none; color: var(--ink-soft);
+  font-weight: 500; padding: 9px 16px; border-radius: var(--radius-s) var(--radius-s) 0 0;
+  position: relative; top: 1px;
+}
+.tab-bar .tab:hover:not(.active) { background: var(--line-soft); color: var(--ink); }
+.tab-bar .tab.active { background: var(--surface); border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.tab-panel {
+  background: var(--surface); border: 1px solid var(--ink); border-top: none; border-radius: 0 var(--radius-m) var(--radius-m);
+  padding: 16px 18px; font-size: .88rem; color: var(--ink-soft);
+}
+.tab-panel .tab-lede { font-size: .95rem; color: var(--ink); margin-top: 0; }
+.tab-panel .tab-lede b { color: var(--accent-dark); }
+.tab-panel ul { margin: 6px 0 4px; padding-left: 20px; }
+.tab-panel .filters { margin: 10px 0; }
+.tab-panel label { display: flex; flex-direction: column; gap: 4px; font-size: .82rem; color: var(--ink-soft); }
+.tab-panel label input { width: 140px; }
 
 /* Filters / toolbar -------------------------------------------------------------*/
 .filters, .pager { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0; }

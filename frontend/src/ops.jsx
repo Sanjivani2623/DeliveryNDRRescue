@@ -1,8 +1,26 @@
 import { useEffect, useState } from "react";
 import List from "./list.jsx";
 import Detail from "./detail.jsx";
-import Metrics from "./metrics.jsx";
+import Metrics, { MetricsInfo } from "./metrics.jsx";
 import Cost from "./cost.jsx";
+
+const TABS = [["counted", "How these are counted"], ["cost", "Cost projection"]];
+
+function InfoTabs() {
+  const [tab, setTab] = useState("counted");
+  return (
+    <div className="info-tabs">
+      <div className="tab-bar" role="tablist">
+        {TABS.map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k}
+            className={tab === k ? "tab active" : "tab"} onClick={() => setTab(k)}>{label}</button>))}
+      </div>
+      <div className="tab-panel">
+        {tab === "counted" ? <MetricsInfo /> : <Cost />}
+      </div>
+    </div>
+  );
+}
 
 export async function opsApi(path, body) {
   const headers = { Authorization: `Bearer ${sessionStorage.getItem("ops") || ""}` };
@@ -60,7 +78,7 @@ export default function Ops() {
         </nav>
       </div>
       <Metrics />
-      <Cost />
+      <InfoTabs />
       {cid && <Detail key={cid} cid={cid} />}
       <List open={setCid} selected={cid} />
     </main>
